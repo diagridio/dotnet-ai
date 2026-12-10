@@ -28,8 +28,8 @@
          carries GHSA-23fw-v26w-5fgq and so fails restore under
          TreatWarningsAsErrors as NU1902. Transitive pinning is on, so naming it
          here raises it whichever path introduces it. -->
-    <PackageVersion Include="Microsoft.Build.Tasks.Git" Version="10.0.401" />
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.401" />
+    <PackageVersion Include="Microsoft.Build.Tasks.Git" Version="11.0.100" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
     <PackageVersion Include="Microsoft.Testing.Platform" Version="2.1.0" />
     <PackageVersion Include="MinVer" Version="7.0.0" />
     <PackageVersion Include="moq" Version="4.20.72" />
