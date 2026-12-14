@@ -11,7 +11,10 @@
 // the Apache License, Version 2.0.
 
 using System.Net;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using Diagrid.AI.Identity.Test.TestUtilities;
+using Microsoft.IdentityModel.Tokens;
 
 namespace Diagrid.AI.Identity.Test;
 
@@ -428,6 +431,35 @@ public sealed class JwksVerifierTests : IDisposable
         Assert.IsNotType<Dictionary<string, object>>(claims);
         Assert.Throws<NotSupportedException>(
             () => ((IDictionary<string, object>)claims).Add("injected", "value"));
+    }
+
+    [Fact]
+    public async Task VerifyAsync_KeySetAlsoHoldsAnUnknownKeyType_StillVerifies()
+    {
+        // Issuers are expected to publish post-quantum ML-DSA keys (kty AKP) next to their RSA
+        // and EC keys. A JWKS library that rejects the set at the first unknown key would fail
+        // every token, RS256 ones included. Microsoft.IdentityModel skips such keys today; this
+        // pins that, so an upgrade that changes it fails here rather than at a customer.
+        var keySet = JsonNode.Parse(_key.ToJwksJson())!;
+
+        // An ML-DSA-44 public key is 1312 bytes (FIPS 204). The bytes are arbitrary: nothing may
+        // try to use this key. It comes first, so a library that stops at it never reaches the
+        // RSA key.
+        keySet["keys"]!.AsArray().Insert(0, new JsonObject
+        {
+            ["kty"] = "AKP",
+            ["alg"] = "ML-DSA-44",
+            ["kid"] = "ml-dsa",
+            ["use"] = "sig",
+            ["pub"] = Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(1312)),
+        });
+        var verifier = CreateVerifier(StubHttpMessageHandler.Json(keySet.ToJsonString()));
+
+        var claims = await verifier.VerifyAsync(
+            TokenFactory.Create(_key),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(TokenFactory.Subject, claims["sub"]);
     }
 
     [Fact]
