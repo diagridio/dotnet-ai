@@ -13,7 +13,7 @@
     <PackageVersion Include="GitHubActionsTestLogger" Version="3.0.4" />
     <PackageVersion Include="Microsoft.Agents.AI" Version="1.9.0" />
     <PackageVersion Include="Microsoft.Extensions.AI" Version="10.6.0" />
-    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.8" />
+    <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.6.0" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="8.0.28" Condition="'$(TargetFramework)' == 'net8.0'" />
     <PackageVersion Include="Microsoft.AspNetCore.TestHost" Version="9.0.17" Condition="'$(TargetFramework)' == 'net9.0'" />
@@ -44,9 +44,11 @@
     <PackageVersion Include="SSH.NET" Version="2026.0.0" />
     <!-- Pinned for GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89 (.NET denial of
          service), both fixed in 10.0.16. Nothing references these directly;
-         System.Text.Json arrives at 10.0.8 through the Dapr and
-         Microsoft.Extensions packages, and Microsoft.Bcl.Cryptography at
-         10.0.2 through Microsoft.IdentityModel.Tokens. Both fail restore under
+         Microsoft.Extensions.Hosting is raised to 10.0.16 above, but
+         System.Text.Json still arrives at 10.0.6-10.0.8 through the Dapr
+         packages, Microsoft.Extensions.AI and Microsoft.Agents.AI, and
+         Microsoft.Bcl.Cryptography at 10.0.2 through
+         Microsoft.IdentityModel.Tokens. Both fail restore under
          TreatWarningsAsErrors as NU1903. Transitive pinning is on, so these
          raise them on every path. Drop them once the parents depend on a
          patched version. -->
