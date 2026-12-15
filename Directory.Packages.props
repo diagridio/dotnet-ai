@@ -33,6 +33,18 @@
     <PackageVersion Include="Microsoft.Testing.Platform" Version="2.1.0" />
     <PackageVersion Include="MinVer" Version="7.0.0" />
     <PackageVersion Include="moq" Version="4.20.72" />
+    <!-- Load-bearing even though nothing references either directly: both
+         arrive transitively (Microsoft.Bcl.Cryptography through the
+         Microsoft.IdentityModel packages, System.Text.Json through
+         Dapr.AI.Microsoft.Extensions and Microsoft.Extensions.AI), at versions that
+         carry GHSA-jhxf-6qff-p2jg and, for System.Text.Json, also
+         GHSA-mr7c-36pq-2g89. Under TreatWarningsAsErrors that fails restore as
+         NU1903. 10.0.16 is the first patched release of both. Transitive
+         pinning is on, so naming them here raises them whichever path
+         introduces them. Drop a pin once every package that pulls it in
+         requires 10.0.16 or newer on its own. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <!-- Both halves of the same fix for GHSA-q939-rpr3-3284 / CVE-2026-48798
          (ScpClient.Download path traversal), kept together deliberately.
          Testcontainers 4.14.0 is the first release to require the patched
