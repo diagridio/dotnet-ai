@@ -447,8 +447,8 @@ for a complete, runnable example.
 
 ## Post-quantum TLS
 
-This package does not configure TLS key exchange itself; it uses whatever the .NET runtime
-negotiates.
+These packages do not configure TLS key exchange themselves; they use whatever the .NET
+runtime negotiates.
 
 - **Linux:** .NET uses the system OpenSSL. The hybrid post-quantum key exchange
   `X25519MLKEM768` is offered by default only from OpenSSL 3.5, for example on Debian 13
@@ -459,8 +459,8 @@ negotiates.
   hybrid exchange. To check, look at the installed `libssl3` package version (`libssl3t64` on
   Ubuntu 24.04 and Debian 13), for example with `dpkg -l 'libssl3*'`, since that is the library
   .NET loads: 3.0.x has no hybrid exchange, 3.5.x or newer does. `openssl version` reports the
-  OpenSSL command-line tool instead, which can differ
-  and is often missing from slim runtime images.
+  OpenSSL command-line tool instead, which can differ and is often missing from slim runtime
+  images.
 - **macOS and Windows:** .NET uses the operating system's TLS stack. We have not verified
   hybrid post-quantum support there.
 
