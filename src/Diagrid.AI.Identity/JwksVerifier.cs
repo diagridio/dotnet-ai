@@ -47,12 +47,6 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
     /// </summary>
     private const int SigningKeyRefreshIntervalSeconds = 30;
 
-    private static readonly string[] SupportedAlgorithms =
-    [
-        SecurityAlgorithms.RsaSha256,
-        SecurityAlgorithms.EcdsaSha256,
-    ];
-
     private static readonly string[] RequiredClaims = ["exp", "iss", "sub"];
 
     private static readonly JsonWebTokenHandler TokenHandler = new();
@@ -236,17 +230,22 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
         // Exactly one key is resolved by `kid` before decoding: an unrecognised `kid` means
         // our key material is stale, not that the token is bad, so it surfaces as "not ready"
         // (503) rather than a rejection (401).
-        var signingKey = await ResolveSigningKeyAsync(configuration, token.Kid, cancellationToken)
+        var (signingKey, keySet) = await ResolveSigningKeyAsync(configuration, token.Kid, cancellationToken)
             .ConfigureAwait(false);
 
-        if (!SupportedAlgorithms.Contains(token.Alg, StringComparer.Ordinal))
+        // The algorithm must fit the key the `kid` names — its type, its curve, and the JWK's
+        // own `alg` when it carries one — so a token cannot pick a weaker or mismatched one.
+        var allowedAlgorithms = SigningAlgorithms.AllowedFor(signingKey, keySet);
+        if (!allowedAlgorithms.Contains(token.Alg, StringComparer.Ordinal))
         {
             throw new TokenVerificationException(
                 OAuthErrorCodes.InvalidToken,
                 "the specified alg value is not allowed");
         }
 
-        var result = await TokenHandler.ValidateTokenAsync(rawToken, BuildValidationParameters(signingKey))
+        var result = await TokenHandler.ValidateTokenAsync(
+                rawToken,
+                BuildValidationParameters(signingKey, allowedAlgorithms))
             .ConfigureAwait(false);
 
         if (!result.IsValid)
@@ -298,7 +297,14 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
         }
     }
 
-    private async Task<SecurityKey> ResolveSigningKeyAsync(
+    /// <summary>
+    /// Finds the signing key a <c>kid</c> names, re-reading the key set once if it is unknown.
+    /// </summary>
+    /// <returns>
+    /// The key and the key set it came from, so the JWK's own <c>alg</c> is read from the set
+    /// that holds it rather than a cached one fetched before a rotation.
+    /// </returns>
+    private async Task<(SecurityKey Key, JsonWebKeySet? KeySet)> ResolveSigningKeyAsync(
         OpenIdConnectConfiguration configuration,
         string? kid,
         CancellationToken cancellationToken)
@@ -306,7 +312,7 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
         var key = FindSigningKey(configuration, kid);
         if (key is not null)
         {
-            return key;
+            return (key, configuration.JsonWebKeySet);
         }
 
         // A `kid` we do not know usually means the signer rotated, so re-read the key set
@@ -317,9 +323,10 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
         _configurationManager.RequestRefresh();
         var refreshed = await RefreshSigningKeysAsync(cancellationToken).ConfigureAwait(false);
 
-        return (refreshed is null ? null : FindSigningKey(refreshed, kid))
+        var refreshedKey = (refreshed is null ? null : FindSigningKey(refreshed, kid))
             ?? throw new VerifierNotReadyException(
                 $"Unable to find a signing key that matches: \"{kid}\"");
+        return (refreshedKey, refreshed!.JsonWebKeySet);
     }
 
     /// <summary>
@@ -429,9 +436,11 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
             + "set AllowInsecureJwks to accept the risk deliberately.");
     }
 
-    private TokenValidationParameters BuildValidationParameters(SecurityKey signingKey) => new()
+    private TokenValidationParameters BuildValidationParameters(
+        SecurityKey signingKey,
+        IReadOnlyList<string> allowedAlgorithms) => new()
     {
-        ValidAlgorithms = SupportedAlgorithms,
+        ValidAlgorithms = allowedAlgorithms,
         IssuerSigningKey = signingKey,
         TryAllIssuerSigningKeys = false,
         ValidateIssuerSigningKey = true,
