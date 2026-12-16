@@ -98,6 +98,34 @@ public sealed class JwksVerifierAlgorithmTests
     }
 
     [Theory]
+    [InlineData("RS256", true)]
+    [InlineData("PS256", false)]
+    public async Task VerifyAsync_RotatedKeyWithJwkAlg_EnforcesTheAlg(string alg, bool accepted)
+    {
+        // The rotated key's `alg` lives only in the re-fetched key set, so the pin must be read
+        // from there rather than the set cached before the rotation.
+        using var original = Signer.Create("RSA", "original-key");
+        using var rotated = Signer.Create("RSA", "rotated-key");
+        var handler = StubHttpMessageHandler.Json(ToJwks(original.ToJwk()));
+        using var client = new HttpClient(handler);
+        using var verifier = new JwksVerifier(TokenFactory.Issuer, TokenFactory.JwksUri, httpClient: client);
+        await verifier.VerifyAsync(original.Sign("RS256"), TestContext.Current.CancellationToken);
+
+        handler.JsonBody = ToJwks(rotated.ToJwk("RS256"));
+        var verify = () => verifier.VerifyAsync(rotated.Sign(alg), TestContext.Current.CancellationToken);
+
+        if (accepted)
+        {
+            Assert.Equal(TokenFactory.Subject, (await verify())["sub"]);
+        }
+        else
+        {
+            var exception = await Assert.ThrowsAsync<TokenVerificationException>(verify);
+            Assert.Equal("oauth.invalid_token", exception.Code);
+        }
+    }
+
+    [Theory]
     [InlineData("HS256", "oct")]
     [InlineData("EdDSA", "OKP")]
     public void AllowedFor_UnsupportedKeyType_AllowsNothing(string alg, string kty)
@@ -120,18 +148,20 @@ public sealed class JwksVerifierAlgorithmTests
 
     private static async Task<IReadOnlyDictionary<string, object>> VerifyAsync(JsonObject jwk, string token)
     {
-        var jwks = new JsonObject { ["keys"] = new JsonArray(jwk) }.ToJsonString();
-        using var client = new HttpClient(StubHttpMessageHandler.Json(jwks));
+        using var client = new HttpClient(StubHttpMessageHandler.Json(ToJwks(jwk)));
         using var verifier = new JwksVerifier(TokenFactory.Issuer, TokenFactory.JwksUri, httpClient: client);
 
         return await verifier.VerifyAsync(token, TestContext.Current.CancellationToken);
     }
+
+    private static string ToJwks(JsonObject jwk) => new JsonObject { ["keys"] = new JsonArray(jwk) }.ToJsonString();
 
     private sealed class Signer : IDisposable
     {
         private readonly RSA? _rsa;
         private readonly ECDsa? _ecdsa;
         private readonly string? _crv;
+        private string _kid = Kid;
 
         private Signer(RSA rsa) => _rsa = rsa;
 
@@ -141,14 +171,19 @@ public sealed class JwksVerifierAlgorithmTests
             _crv = crv;
         }
 
-        internal static Signer Create(string key) => key switch
+        internal static Signer Create(string key, string kid = Kid)
         {
-            "RSA" => new Signer(RSA.Create(2048)),
-            "P-256" => new Signer(ECDsa.Create(ECCurve.NamedCurves.nistP256), key),
-            "P-384" => new Signer(ECDsa.Create(ECCurve.NamedCurves.nistP384), key),
-            "P-521" => new Signer(ECDsa.Create(ECCurve.NamedCurves.nistP521), key),
-            _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
-        };
+            var signer = key switch
+            {
+                "RSA" => new Signer(RSA.Create(2048)),
+                "P-256" => new Signer(ECDsa.Create(ECCurve.NamedCurves.nistP256), key),
+                "P-384" => new Signer(ECDsa.Create(ECCurve.NamedCurves.nistP384), key),
+                "P-521" => new Signer(ECDsa.Create(ECCurve.NamedCurves.nistP521), key),
+                _ => throw new ArgumentOutOfRangeException(nameof(key), key, null),
+            };
+            signer._kid = kid;
+            return signer;
+        }
 
         internal JsonObject ToJwk(string? alg = null)
         {
@@ -175,7 +210,7 @@ public sealed class JwksVerifierAlgorithmTests
                 };
             }
 
-            jwk["kid"] = Kid;
+            jwk["kid"] = _kid;
             jwk["use"] = "sig";
             if (alg is not null)
             {
@@ -193,7 +228,7 @@ public sealed class JwksVerifierAlgorithmTests
         {
             var exp = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds()
                 .ToString(CultureInfo.InvariantCulture);
-            var header = $$"""{"alg":"{{alg}}","typ":"JWT","kid":"{{Kid}}"}""";
+            var header = $$"""{"alg":"{{alg}}","typ":"JWT","kid":"{{_kid}}"}""";
             var payload = $$"""{"sub":"{{TokenFactory.Subject}}","iss":"{{TokenFactory.Issuer}}","exp":{{exp}}}""";
             var signingInput = Base64UrlEncoder.Encode(header) + "." + Base64UrlEncoder.Encode(payload);
             var data = Encoding.ASCII.GetBytes(signingInput);
