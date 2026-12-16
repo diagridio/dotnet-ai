@@ -458,7 +458,8 @@ negotiates.
   which is Ubuntu 24.04 based. Pick a base image with OpenSSL 3.5 or newer if you need the
   hybrid exchange. To check, look at the installed `libssl3` package version (`libssl3t64` on
   Ubuntu 24.04 and Debian 13), for example with `dpkg -l 'libssl3*'`, since that is the library
-  .NET loads: 3.0.x has no hybrid exchange, 3.5.x or newer does. `openssl version` reports the OpenSSL command-line tool instead, which can differ
+  .NET loads: 3.0.x has no hybrid exchange, 3.5.x or newer does. `openssl version` reports the
+  OpenSSL command-line tool instead, which can differ
   and is often missing from slim runtime images.
 - **macOS and Windows:** .NET uses the operating system's TLS stack. We have not verified
   hybrid post-quantum support there.
