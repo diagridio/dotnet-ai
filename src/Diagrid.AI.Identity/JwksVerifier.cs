@@ -47,12 +47,6 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
     /// </summary>
     private const int SigningKeyRefreshIntervalSeconds = 30;
 
-    private static readonly string[] SupportedAlgorithms =
-    [
-        SecurityAlgorithms.RsaSha256,
-        SecurityAlgorithms.EcdsaSha256,
-    ];
-
     private static readonly string[] RequiredClaims = ["exp", "iss", "sub"];
 
     private static readonly JsonWebTokenHandler TokenHandler = new();
@@ -239,14 +233,19 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
         var signingKey = await ResolveSigningKeyAsync(configuration, token.Kid, cancellationToken)
             .ConfigureAwait(false);
 
-        if (!SupportedAlgorithms.Contains(token.Alg, StringComparer.Ordinal))
+        // The algorithm must fit the key the `kid` names — its type, its curve, and the JWK's
+        // own `alg` when it carries one — so a token cannot pick a weaker or mismatched one.
+        var allowedAlgorithms = SigningAlgorithms.AllowedFor(signingKey, configuration.JsonWebKeySet);
+        if (!allowedAlgorithms.Contains(token.Alg, StringComparer.Ordinal))
         {
             throw new TokenVerificationException(
                 OAuthErrorCodes.InvalidToken,
                 "the specified alg value is not allowed");
         }
 
-        var result = await TokenHandler.ValidateTokenAsync(rawToken, BuildValidationParameters(signingKey))
+        var result = await TokenHandler.ValidateTokenAsync(
+                rawToken,
+                BuildValidationParameters(signingKey, allowedAlgorithms))
             .ConfigureAwait(false);
 
         if (!result.IsValid)
@@ -429,9 +428,11 @@ public sealed class JwksVerifier : ITokenVerifier, IDisposable
             + "set AllowInsecureJwks to accept the risk deliberately.");
     }
 
-    private TokenValidationParameters BuildValidationParameters(SecurityKey signingKey) => new()
+    private TokenValidationParameters BuildValidationParameters(
+        SecurityKey signingKey,
+        IReadOnlyList<string> allowedAlgorithms) => new()
     {
-        ValidAlgorithms = SupportedAlgorithms,
+        ValidAlgorithms = allowedAlgorithms,
         IssuerSigningKey = signingKey,
         TryAllIssuerSigningKeys = false,
         ValidateIssuerSigningKey = true,
