@@ -445,6 +445,26 @@ Claim checks run in one order across every Diagrid SDK — required claims, then
 See [`examples/IdentityDemo`](https://github.com/diagridio/dotnet-ai/tree/master/examples/IdentityDemo)
 for a complete, runnable example.
 
+## Post-quantum TLS
+
+These packages do not configure TLS key exchange themselves; they use whatever the .NET
+runtime negotiates.
+
+- **Linux:** .NET uses the system OpenSSL. The hybrid post-quantum key exchange
+  `X25519MLKEM768` is offered by default only from OpenSSL 3.5, for example on Debian 13
+  (trixie). Ubuntu 24.04 and Debian 12 (bookworm) ship OpenSSL 3.0, which has no ML-KEM, so
+  connections from those systems use a classical key exchange; which group is negotiated
+  depends on the peer. This includes the default `mcr.microsoft.com/dotnet/sdk:10.0` image,
+  which is Ubuntu 24.04 based. Pick a base image with OpenSSL 3.5 or newer if you need the
+  hybrid exchange. To check, look at the installed `libssl3` package version (`libssl3t64` on
+  Ubuntu 24.04 and Debian 13), for example with `dpkg -l 'libssl3*'`, since that is the library
+  .NET loads: 3.0.x has no hybrid exchange, 3.5.x or newer does. On Alpine use
+  `apk info -v libssl3`, and on RHEL-family images `rpm -q openssl-libs`. `openssl version`
+  reports the OpenSSL command-line tool instead, which can differ and is often missing from
+  slim runtime images.
+- **macOS and Windows:** .NET uses the operating system's TLS stack. We have not verified
+  hybrid post-quantum support there.
+
 ## Links
 - [Diagrid](https://diagrid.io/)
 - [Diagrid Documentation](https://docs.diagrid.io/)
