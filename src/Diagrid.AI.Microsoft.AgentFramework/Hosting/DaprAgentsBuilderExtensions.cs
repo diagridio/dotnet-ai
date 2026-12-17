@@ -12,7 +12,6 @@
 
 using System.Diagnostics.CodeAnalysis;
 using Dapr.AI.Microsoft.Extensions;
-using Dapr.Workflow.Payloads;
 using Diagrid.AI.Microsoft.AgentFramework.Abstractions;
 using Diagrid.AI.Microsoft.AgentFramework.Runtime;
 using Microsoft.Agents.AI;
@@ -22,9 +21,11 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Diagrid.AI.Microsoft.AgentFramework.Hosting;
 
 /// <summary>
-/// Convenience helpers for registering agents that use keyed chat clients.
+/// Fluent registration helpers for <see cref="IAgentsBuilder"/>: agents and their chat clients, context providers and
+/// skills, LLM timeouts, and (in the other partial files) binary store payloads, model reasoning and stored
+/// conversations.
 /// </summary>
-public static class DaprAgentsBuilderExtensions
+public static partial class DaprAgentsBuilderExtensions
 {
     /// <summary>
     /// Registers an agent using an explicit registration record (including name/key).
@@ -37,12 +38,7 @@ public static class DaprAgentsBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(registration);
 
-        if (builder is DaprAgentsBuilder daprBuilder)
-        {
-            return daprBuilder.WithAgentRegistration(registration);
-        }
-
-        throw new InvalidOperationException("The agents builder does not support explicit registrations.");
+        return DaprAgentsBuilder.From(builder, "support explicit registrations").WithAgentRegistration(registration);
     }
 
     // =========================================================================
@@ -79,7 +75,7 @@ public static class DaprAgentsBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(agentName);
         ArgumentNullException.ThrowIfNull(contextProviders);
 
-        var services = GetServices(builder);
+        var services = AgentComponentRegistrar.GetServices(builder);
         services.AddSingleton(new ContextProviderRegistration(agentName, contextProviders));
 
         return builder;
@@ -147,62 +143,6 @@ public static class DaprAgentsBuilderExtensions
     }
 
     // =========================================================================
-    // Binary store payloads
-    //
-    // Every agent turn carries the whole conversation across activity boundaries (CallLlmInput,
-    // AgentRunResult, ...), and each of those payloads is stored in the workflow history. Dapr 1.19
-    // can keep large payloads in a binary store and write only a reference into the history; the
-    // SDK uploads and resolves them transparently, so workflows and activities are unchanged.
-    // =========================================================================
-
-    /// <summary>
-    /// Keeps workflow payloads larger than <see cref="BinaryStorePayloadOptions.OffloadThreshold"/>
-    /// (64 KiB by default) in the named Dapr binary store, writing only a reference into the workflow
-    /// history. Long agent conversations are the payloads this is meant for.
-    /// </summary>
-    /// <param name="builder">The agents builder.</param>
-    /// <param name="storeName">The name of the Dapr binary store component.</param>
-    /// <param name="configure">Optional further configuration, such as the threshold or key prefix.</param>
-    /// <returns>The agents builder.</returns>
-    /// <remarks>
-    /// <para>
-    /// Sets <see cref="BinaryStorePayloadOptions.WritePreference"/> to
-    /// <see cref="PayloadWritePreference.PreferReference"/>, because the SDK default
-    /// (<see cref="PayloadWritePreference.Preserve"/>) offloads nothing automatically. <paramref name="configure"/>
-    /// runs afterwards and may change it.
-    /// </para>
-    /// <para>
-    /// Requires a Dapr 1.19 or newer sidecar with a binary store component. Payloads must outlive the
-    /// workflows that reference them, so use a durable store in production: <c>binarystore.in-memory</c>
-    /// loses them when the sidecar restarts, and a workflow that then replays cannot resolve them.
-    /// Register it on every app that hosts or schedules these workflows.
-    /// </para>
-    /// </remarks>
-    public static IAgentsBuilder WithBinaryStorePayloads(
-        this IAgentsBuilder builder,
-        string storeName,
-        Action<BinaryStorePayloadOptions>? configure = null)
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        ArgumentException.ThrowIfNullOrWhiteSpace(storeName);
-
-        if (builder is not DaprAgentsBuilder daprBuilder)
-        {
-            throw new InvalidOperationException(
-                "WithBinaryStorePayloads requires the agents builder returned by AddDaprAgents().");
-        }
-
-        Dapr.Workflow.BinaryStorePayloadServiceCollectionExtensions.WithBinaryStorePayloads(daprBuilder.WorkflowBuilder, options =>
-        {
-            options.StoreName = storeName;
-            options.WritePreference = PayloadWritePreference.PreferReference;
-            configure?.Invoke(options);
-        });
-
-        return builder;
-    }
-
-    // =========================================================================
     // LLM call timeouts
     //
     // https://github.com/diagridio/dotnet-ai/issues/42: every Dapr Conversation call used to be cut
@@ -228,7 +168,7 @@ public static class DaprAgentsBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         LlmTimeoutRegistration.Validate(timeout, nameof(timeout));
 
-        GetServices(builder).AddSingleton(new LlmTimeoutRegistration(null, timeout));
+        AgentComponentRegistrar.GetServices(builder).AddSingleton(new LlmTimeoutRegistration(null, timeout));
 
         return builder;
     }
@@ -250,7 +190,7 @@ public static class DaprAgentsBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(agentName);
         LlmTimeoutRegistration.Validate(timeout, nameof(timeout));
 
-        GetServices(builder).AddSingleton(new LlmTimeoutRegistration(agentName, timeout));
+        AgentComponentRegistrar.GetServices(builder).AddSingleton(new LlmTimeoutRegistration(agentName, timeout));
 
         return builder;
     }
@@ -275,7 +215,7 @@ public static class DaprAgentsBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(conversationComponentName);
         ArgumentNullException.ThrowIfNull(factory);
 
-        var services = GetServices(builder);
+        var services = AgentComponentRegistrar.GetServices(builder);
         services.AddDaprChatClient(conversationComponentName, conversationComponentName, configure, serviceLifetime);
 
         return builder.WithAgent(conversationComponentName, sp =>
@@ -308,13 +248,21 @@ public static class DaprAgentsBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(conversationComponentName);
         ArgumentNullException.ThrowIfNull(factory);
 
-        var services = GetServices(builder);
+        var services = AgentComponentRegistrar.GetServices(builder);
         services.AddDaprChatClient(conversationComponentName, conversationComponentName, configure, serviceLifetime);
 
         return builder.WithAgent(new AgentFactoryRegistration(sp =>
         {
             var chatClient = sp.GetRequiredKeyedService<IChatClient>(conversationComponentName);
-            return factory(chatClient);
+            var agent = factory(chatClient);
+
+            // Registered under the explicit name, which is what CallLlmActivity looks the agent up by.
+            if (agent is ChatClientAgent cca)
+            {
+                AgentComponentRegistrar.RegisterAgentComponents(sp, agent, DaprAgentsBuilder.UnwrapFunctionInvoking(cca.ChatClient), agentName);
+            }
+
+            return agent;
         })
         {
             Name = agentName,
@@ -344,7 +292,7 @@ public static class DaprAgentsBuilderExtensions
             var agent = chatClient.AsAIAgent(instructions: instructions, name: agentName);
 
             // Register for per-activity workflow path — no reflection needed.
-            RegisterAgentComponents(sp, agentName, chatClient, instructions, tools: null);
+            AgentComponentRegistrar.RegisterAgentComponents(sp, agentName, chatClient, instructions, tools: null);
 
             return agent;
         })
@@ -380,7 +328,7 @@ public static class DaprAgentsBuilderExtensions
             var agent = chatClient.AsAIAgent(instructions: instructions, name: agentName, description: description);
 
             // Register for per-activity workflow path — no reflection needed.
-            RegisterAgentComponents(sp, agentName, chatClient, instructions, tools: null);
+            AgentComponentRegistrar.RegisterAgentComponents(sp, agentName, chatClient, instructions, tools: null);
 
             return agent;
         })
@@ -414,7 +362,7 @@ public static class DaprAgentsBuilderExtensions
             var agent = chatClient.AsAIAgent(instructions: instructions, name: agentName, description: description);
 
             // Register for per-activity workflow path — no reflection needed.
-            RegisterAgentComponents(sp, agentName, chatClient, instructions, tools: null);
+            AgentComponentRegistrar.RegisterAgentComponents(sp, agentName, chatClient, instructions, tools: null);
 
             return agent;
         })
@@ -467,7 +415,7 @@ public static class DaprAgentsBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(conversationComponentName);
         ArgumentException.ThrowIfNullOrWhiteSpace(instructions);
 
-        var services = GetServices(builder);
+        var services = AgentComponentRegistrar.GetServices(builder);
         services.AddDaprChatClient(conversationComponentName, conversationComponentName, configure, serviceLifetime);
 
         return builder.WithAgent(new AgentFactoryRegistration(sp =>
@@ -476,7 +424,7 @@ public static class DaprAgentsBuilderExtensions
             var agent = chatClient.AsAIAgent(instructions: instructions, name: agentName, description: description);
 
             // Register for per-activity workflow path — no reflection needed.
-            RegisterAgentComponents(sp, agentName, chatClient, instructions, tools: null);
+            AgentComponentRegistrar.RegisterAgentComponents(sp, agentName, chatClient, instructions, tools: null);
 
             return agent;
         })
@@ -543,7 +491,7 @@ public static class DaprAgentsBuilderExtensions
         ArgumentException.ThrowIfNullOrWhiteSpace(instructions);
         ArgumentNullException.ThrowIfNull(tools);
 
-        var services = GetServices(builder);
+        var services = AgentComponentRegistrar.GetServices(builder);
         services.AddDaprChatClient(conversationComponentName, conversationComponentName, configure, serviceLifetime);
 
         return builder.WithAgent(new AgentFactoryRegistration(sp =>
@@ -553,7 +501,7 @@ public static class DaprAgentsBuilderExtensions
                 instructions: instructions, name: agentName, description: description, tools: [.. tools]);
 
             // Register for per-activity workflow path — no reflection needed.
-            RegisterAgentComponents(sp, agentName, chatClient, instructions, tools);
+            AgentComponentRegistrar.RegisterAgentComponents(sp, agentName, chatClient, instructions, tools);
 
             return agent;
         })
@@ -562,97 +510,4 @@ public static class DaprAgentsBuilderExtensions
             ChatClientKey = conversationComponentName,
         });
     }
-
-    /// <summary>
-    /// Extracts the <see cref="IChatClient"/>, instructions, and tools from a
-    /// <see cref="ChatClientAgent"/> and registers them in the <see cref="ChatClientRegistry"/>
-    /// and <see cref="ToolRegistry"/> so the workflow can call them as separate activities.
-    /// Uses <see cref="DaprAgentsBuilder.GetAgentChatOptions"/> (backed by
-    /// <c>[UnsafeAccessor]</c>) for AOT-safe access to the internal ChatOptions property.
-    /// </summary>
-    internal static void RegisterAgentComponents(IServiceProvider sp, AIAgent agent, IChatClient rawChatClient)
-    {
-        var agentName = agent.Name;
-        if (string.IsNullOrWhiteSpace(agentName))
-            return;
-
-        string? instructions = null;
-        IList<AITool>? tools = null;
-        IReadOnlyList<AIContextProvider>? contextProviders = null;
-
-        if (agent is ChatClientAgent cca)
-        {
-            instructions = cca.Instructions;
-            tools = DaprAgentsBuilder.GetAgentChatOptions(cca)?.Tools;
-            // Picks up AIContextProviders set via ChatClientAgentOptions (e.g. an MAF
-            // AgentSkillsProvider) with no extra API needed for this (generic factory) path.
-            contextProviders = cca.AIContextProviders is { Count: > 0 } ? cca.AIContextProviders : null;
-        }
-
-        var chatClientRegistry = sp.GetRequiredService<ChatClientRegistry>();
-        chatClientRegistry.Register(agentName, WrapIfNeeded(rawChatClient), instructions, tools, contextProviders);
-
-        var toolRegistry = sp.GetRequiredService<ToolRegistry>();
-        if (tools is { Count: > 0 })
-        {
-            foreach (var tool in tools)
-            {
-                if (tool is AIFunction fn)
-                {
-                    toolRegistry.Register(agentName, fn);
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Registers components using explicitly provided values — no reflection or
-    /// <c>[UnsafeAccessor]</c> needed since the caller already has the raw values.
-    /// </summary>
-    private static void RegisterAgentComponents(
-        IServiceProvider sp,
-        string agentName,
-        IChatClient rawChatClient,
-        string? instructions,
-        IReadOnlyList<AITool>? tools)
-    {
-        if (string.IsNullOrWhiteSpace(agentName))
-            return;
-
-        var chatClientRegistry = sp.GetRequiredService<ChatClientRegistry>();
-        chatClientRegistry.Register(agentName, WrapIfNeeded(rawChatClient), instructions, tools as IList<AITool> ?? tools?.ToList());
-
-        if (tools is { Count: > 0 })
-        {
-            var toolRegistry = sp.GetRequiredService<ToolRegistry>();
-            foreach (var tool in tools)
-            {
-                if (tool is AIFunction fn)
-                {
-                    toolRegistry.Register(agentName, fn);
-                }
-            }
-        }
-    }
-
-    private static IServiceCollection GetServices(IAgentsBuilder builder)
-    {
-        if (builder is DaprAgentsBuilder daprBuilder)
-        {
-            return daprBuilder.Services;
-        }
-
-        throw new InvalidOperationException("The agents builder does not expose an IServiceCollection.");
-    }
-
-    /// <summary>
-    /// Wraps <paramref name="client"/> with <see cref="ToolResultCompatibilityChatClient"/>
-    /// when the underlying implementation is <c>DaprChatClient</c>, which does not natively
-    /// support <see cref="FunctionResultContent"/> in multi-turn tool conversations
-    /// (Dapr.AI.Microsoft.Extensions ≤ 1.17.x).
-    /// </summary>
-    private static IChatClient WrapIfNeeded(IChatClient client) =>
-        client.GetType().Name == "DaprChatClient"
-            ? new ToolResultCompatibilityChatClient(client)
-            : client;
 }
