@@ -570,7 +570,11 @@ public static class DaprAgentsBuilderExtensions
     /// Uses <see cref="DaprAgentsBuilder.GetAgentChatOptions"/> (backed by
     /// <c>[UnsafeAccessor]</c>) for AOT-safe access to the internal ChatOptions property.
     /// </summary>
-    internal static void RegisterAgentComponents(IServiceProvider sp, AIAgent agent, IChatClient rawChatClient)
+    internal static void RegisterAgentComponents(
+        IServiceProvider sp,
+        AIAgent agent,
+        IChatClient rawChatClient,
+        string? chatTelemetrySourceName = null)
     {
         var agentName = agent.Name;
         if (string.IsNullOrWhiteSpace(agentName))
@@ -590,7 +594,14 @@ public static class DaprAgentsBuilderExtensions
         }
 
         var chatClientRegistry = sp.GetRequiredService<ChatClientRegistry>();
-        chatClientRegistry.Register(agentName, WrapIfNeeded(rawChatClient), instructions, tools, contextProviders);
+        var chatClient = WrapIfNeeded(rawChatClient);
+        if (chatTelemetrySourceName is not null && chatClient.GetService<OpenTelemetryChatClient>() is null)
+        {
+            // Outside the compatibility wrapper, which is chosen by the concrete client type.
+            chatClient = chatClient.AsBuilder().UseOpenTelemetry(sourceName: chatTelemetrySourceName).Build();
+        }
+
+        chatClientRegistry.Register(agentName, chatClient, instructions, tools, contextProviders);
 
         var toolRegistry = sp.GetRequiredService<ToolRegistry>();
         if (tools is { Count: > 0 })

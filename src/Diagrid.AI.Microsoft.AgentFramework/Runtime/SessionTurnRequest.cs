@@ -50,4 +50,15 @@ internal sealed record SessionTurnRequest
 	/// Custom OpenTelemetry baggage values to apply inside workflow activities.
 	/// </summary>
 	public Dictionary<string, string?>? TelemetryBaggage { get; init; }
+
+	/// <summary>
+	/// The <c>traceparent</c> of the turn's <c>invoke_agent</c> span. Raising an event carries no
+	/// trace context, so it has to travel in the payload.
+	/// </summary>
+	public string? TraceParent { get; init; }
+
+	/// <summary>
+	/// The <c>tracestate</c> accompanying <see cref="TraceParent"/>.
+	/// </summary>
+	public string? TraceState { get; init; }
 }

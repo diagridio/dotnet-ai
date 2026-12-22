@@ -29,4 +29,29 @@ internal sealed record CallLlmOutput
 
     /// <summary>Tool (function) calls requested by the LLM. Null or empty when <see cref="IsFinal"/> is true.</summary>
     public List<WorkflowFunctionCall>? FunctionCalls { get; init; }
+
+    /// <summary>
+    /// The provider's response id.
+    /// </summary>
+    public string? ResponseId { get; init; }
+
+    /// <summary>
+    /// The model that produced the response.
+    /// </summary>
+    public string? ModelId { get; init; }
+
+    /// <summary>
+    /// The finish reason reported by the provider.
+    /// </summary>
+    public string? FinishReason { get; init; }
+
+    /// <summary>
+    /// Input tokens used by this call.
+    /// </summary>
+    public long? InputTokenCount { get; init; }
+
+    /// <summary>
+    /// Output tokens used by this call.
+    /// </summary>
+    public long? OutputTokenCount { get; init; }
 }

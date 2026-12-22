@@ -339,6 +339,35 @@ builder.Services.AddDaprAgents() /* ... */;
 See [`examples/SkillsDemo`](https://github.com/diagridio/dotnet-ai/tree/master/examples/SkillsDemo) for
 a complete, runnable example covering all three discovery mechanisms plus script approval.
 
+## Tracing
+
+Durable runs emit the same GenAI spans as Microsoft Agent Framework does without a workflow.
+Collect the Agent Framework source:
+
+```csharp
+builder.Services.AddOpenTelemetry()
+    .WithTracing(tracing => tracing.AddSource("Experimental.Microsoft.Agents.AI"));
+```
+
+| Span | Emitted by |
+|---|---|
+| `invoke_agent` | This library, around each `RunAgentAsync` call |
+| `execute_tool` | This library, in the tool activity, as a child of `invoke_agent` |
+| `chat` | Your instrumented `IChatClient`, or automatically when the agent is wrapped with `UseOpenTelemetry()` |
+
+Message content and tool arguments and results are left out unless you enable sensitive data on the
+`OpenTelemetryAgent` or set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`. If you wrap
+an agent with a custom source name, collect that source instead.
+
+Limits:
+
+- `chat` spans sit directly under `invoke_agent` only while the activity runs in the process that
+  made the call. After a restart, or on another replica, they sit under the workflow activity's
+  trace context. Also collect the `Dapr.Workflow` source and your sidecar's traces to keep that
+  chain connected.
+- A workflow that schedules `AgentRunWorkflow` itself gets no `invoke_agent` span.
+- The Agent Framework's GenAI metrics are not recorded for durable runs.
+
 ## Usage analytics
 
 `AddDaprAgents()` reports one anonymous usage event the first time it's called, once per

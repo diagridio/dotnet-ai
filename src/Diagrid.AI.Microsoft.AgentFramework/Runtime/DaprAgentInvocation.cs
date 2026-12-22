@@ -42,4 +42,15 @@ public sealed record DaprAgentInvocation(
     /// Custom OpenTelemetry baggage values to apply inside workflow activities.
     /// </summary>
     public Dictionary<string, string?>? TelemetryBaggage { get; init; }
+
+    /// <summary>
+    /// The W3C <c>traceparent</c> of the <c>invoke_agent</c> span for this run, or <c>null</c> when
+    /// no such span was started.
+    /// </summary>
+    public string? TraceParent { get; init; }
+
+    /// <summary>
+    /// The W3C <c>tracestate</c> accompanying <see cref="TraceParent"/>.
+    /// </summary>
+    public string? TraceState { get; init; }
 }

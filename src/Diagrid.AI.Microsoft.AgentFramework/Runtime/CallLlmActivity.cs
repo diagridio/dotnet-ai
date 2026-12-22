@@ -40,12 +40,6 @@ internal sealed partial class CallLlmActivity(
     /// <inheritdoc />
     public override async Task<CallLlmOutput> RunAsync(WorkflowActivityContext context, CallLlmInput input)
     {
-        AgentTelemetryBaggage.SetAgent(
-            input.AgentName,
-            input.ChatClientKey,
-            AgentTelemetryBaggage.LlmOperation,
-            input.TelemetryBaggage);
-
         var config = chatClientRegistry.Get(input.AgentName);
         if (config is null)
         {
@@ -58,6 +52,17 @@ internal sealed partial class CallLlmActivity(
                     "Ensure the agent is a ChatClientAgent created via AsAIAgent() or registered " +
                     "with explicit instructions and tools via the DaprAgentsBuilderExtensions overloads.");
         }
+
+        // The chat span takes its parent from Activity.Current. Point it at the run's invoke_agent span
+        // when that span is live in this process. Elsewhere (restart, another replica) it stays under
+        // the workflow activity. Must precede SetAgent so the baggage lands on the activity in use.
+        using var parentScope = AgentTelemetry.UseInvocationAsCurrent(config.ChatClient, input.TraceParent);
+
+        AgentTelemetryBaggage.SetAgent(
+            input.AgentName,
+            input.ChatClientKey,
+            AgentTelemetryBaggage.LlmOperation,
+            input.TelemetryBaggage);
 
         LogLlmCallInfo(input.AgentName, input.Messages.Count);
 
@@ -227,6 +232,11 @@ internal sealed partial class CallLlmActivity(
         {
             IsFinal = isFinal,
             Text = text,
+            ResponseId = response.ResponseId,
+            ModelId = response.ModelId,
+            FinishReason = response.FinishReason?.Value,
+            InputTokenCount = response.Usage?.InputTokenCount,
+            OutputTokenCount = response.Usage?.OutputTokenCount,
             FunctionCalls = isFinal
                 ? null
                 : functionCalls.Select(fc => new WorkflowFunctionCall

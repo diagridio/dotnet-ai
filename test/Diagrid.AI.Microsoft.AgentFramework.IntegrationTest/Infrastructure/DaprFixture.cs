@@ -8,6 +8,7 @@ using Dapr.Testcontainers.Harnesses;
 using Dapr.Workflow;
 using Diagrid.AI.Microsoft.AgentFramework.Abstractions;
 using Diagrid.AI.Microsoft.AgentFramework.Hosting;
+using Microsoft.Agents.AI;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -242,6 +243,17 @@ public sealed class DaprFixture : IAsyncLifetime
                     reg.RegisterWorkflow<CapitalOrchestrationWorkflow>();
                     reg.RegisterWorkflow<KeyedOrchestrationWorkflow>();
                 })
+            // --- Agent for tracing tests. Instrumented only at the agent level, the common MAF
+            // setup, so registration has to wire up the chat spans. ---
+            .WithAgent(_ => new UsageMockChatClient()
+                .AsAIAgent(
+                    instructions: "Use the tool.",
+                    name: UsageMockChatClient.AgentName,
+                    description: "Traced agent",
+                    tools: [AIFunctionFactory.Create((string input) => "ok:" + input, ToolCallMockChatClient.ToolName)])
+                .AsBuilder()
+                .UseOpenTelemetry()
+                .Build())
             // --- Agents for basic invocation tests ---
             .WithAgent(_ => new TextResponseMockChatClient("Hello from EchoAgent!")
                 .AsAIAgent(instructions: "Echo agent", name: "EchoAgent"))
