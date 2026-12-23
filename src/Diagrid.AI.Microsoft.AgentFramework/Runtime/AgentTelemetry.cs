@@ -160,12 +160,13 @@ internal static class AgentTelemetry
     /// </summary>
     internal static ToolSpan StartExecuteTool(
         AIAgent? agent,
-        IChatClient? chatClient,
         AIFunction function,
         ExecuteToolInput input)
     {
         var instrumentation = agent?.GetService<OpenTelemetryAgent>();
-        var chatTelemetry = chatClient?.GetService<OpenTelemetryChatClient>();
+        // From the agent itself: ChatClientRegistry is keyed by name only, so it may hold the client of a
+        // same-named agent registered under another key.
+        var chatTelemetry = agent?.GetService<IChatClient>()?.GetService<OpenTelemetryChatClient>();
         // The same source as invoke_agent, so collecting it captures both.
         var source = GetSource(instrumentation is null ? DefaultSourceName : GetSourceName(instrumentation));
 

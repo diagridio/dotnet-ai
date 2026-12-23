@@ -363,6 +363,9 @@ As in the Agent Framework, the agent-level setting does not reach the automatica
 `chat` spans. Use the environment variable, or instrument your `IChatClient` yourself, to capture
 content there.
 
+As in the Agent Framework, a failed span's status description is the exception message, whatever
+the setting above. Keep sensitive values out of the exceptions your tools and chat clients throw.
+
 Limits:
 
 - `chat` spans sit directly under `invoke_agent` only while the activity runs in the process that

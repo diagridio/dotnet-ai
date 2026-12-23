@@ -40,8 +40,7 @@ internal sealed partial class ExecuteToolActivity(
     IToolApprovalHandler approvalHandler,
     DaprWorkflowClient workflowClient,
     IServiceProvider serviceProvider,
-    ILogger<ExecuteToolActivity> logger,
-    ChatClientRegistry? chatClientRegistry = null) : WorkflowActivity<ExecuteToolInput, ExecuteToolOutput>
+    ILogger<ExecuteToolActivity> logger) : WorkflowActivity<ExecuteToolInput, ExecuteToolOutput>
 {
     /// <inheritdoc />
     public override async Task<ExecuteToolOutput> RunAsync(WorkflowActivityContext context, ExecuteToolInput input)
@@ -106,7 +105,6 @@ internal sealed partial class ExecuteToolActivity(
         using var invocationScope = AgentTelemetry.EnterInvocation();
         using var toolSpan = AgentTelemetry.StartExecuteTool(
             AgentTelemetry.TryGetAgent(agentRegistry, input.AgentName, input.ChatClientKey, serviceProvider),
-            chatClientRegistry?.Get(input.AgentName)?.ChatClient,
             fn,
             input);
         try

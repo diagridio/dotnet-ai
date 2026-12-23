@@ -194,6 +194,37 @@ public sealed class ExecuteToolActivityTests
         Assert.Equal(capturesContent, span.GetTagItem("gen_ai.tool.call.arguments") is not null);
     }
 
+    [Theory]
+    [InlineData("private", false)]
+    [InlineData("shared", true)]
+    public async Task RunAsync_UnwrappedAgentsUnderTwoKeys_UseTheirOwnChatClientSetting(string key, bool capturesContent)
+    {
+        var spans = new List<Activity>();
+        using var listener = Collect(AgentTelemetry.DefaultSourceName, spans);
+        var registry = new ToolRegistry();
+        var toolName = $"lookup_{key}";
+        registry.Register(AgentName, AIFunctionFactory.Create(() => "x", name: toolName));
+        var serviceProvider = new EmptyServiceProvider();
+        var agents = new AgentRegistry(serviceProvider, []);
+        agents.AddFactory(_ => ChatTracedAgent(sensitive: false), "private", AgentName, serviceProvider);
+        agents.AddFactory(_ => ChatTracedAgent(sensitive: true), "shared", AgentName, serviceProvider);
+
+        await BuildTracedActivity(registry, agents, serviceProvider).RunAsync(
+            MakeContext(),
+            new ExecuteToolInput(AgentName, toolName, "call-1", "{}") { ChatClientKey = key });
+
+        // Other tests share the default source, so pick this test's span.
+        var span = Assert.Single(spans, s => s.DisplayName == $"execute_tool {toolName}");
+        Assert.Equal(capturesContent, span.GetTagItem("gen_ai.tool.call.arguments") is not null);
+    }
+
+    private static AIAgent ChatTracedAgent(bool sensitive) =>
+        new ChatClientAgent(
+            new Mock<IChatClient>().Object.AsBuilder()
+                .UseOpenTelemetry(configure: client => client.EnableSensitiveData = sensitive)
+                .Build(),
+            name: AgentName);
+
     private static AIAgent TracedAgent(string source, bool sensitive) =>
         new ChatClientAgent(new Mock<IChatClient>().Object, name: AgentName)
             .AsBuilder().UseOpenTelemetry(source, agent => agent.EnableSensitiveData = sensitive).Build();

@@ -56,7 +56,7 @@ public sealed class AgentTelemetryTests
         var function = AIFunctionFactory.Create(() => "x", "lookup", "Looks up");
         var input = new ExecuteToolInput("a", "lookup", "call-1", "{}") { TraceParent = parent };
 
-        using (var span = AgentTelemetry.StartExecuteTool(null, null, function, input))
+        using (var span = AgentTelemetry.StartExecuteTool(null, function, input))
         {
             var tool = Activity.Current!;
             span.SetError(new InvalidOperationException("boom"));
@@ -90,9 +90,10 @@ public sealed class AgentTelemetryTests
     {
         using var listener = Listen(AgentTelemetry.DefaultSourceName);
         using var chatClient = new Mock<IChatClient>().Object.AsBuilder().UseOpenTelemetry(sourceName: "chat-only").Build();
+        var agent = new ChatClientAgent(chatClient, name: "a");
         var function = AIFunctionFactory.Create(() => "x", "lookup");
 
-        using var span = AgentTelemetry.StartExecuteTool(null, chatClient, function, new ExecuteToolInput("a", "lookup", "1", "{}"));
+        using var span = AgentTelemetry.StartExecuteTool(agent, function, new ExecuteToolInput("a", "lookup", "1", "{}"));
 
         Assert.Equal(AgentTelemetry.DefaultSourceName, Activity.Current?.Source.Name);
     }
