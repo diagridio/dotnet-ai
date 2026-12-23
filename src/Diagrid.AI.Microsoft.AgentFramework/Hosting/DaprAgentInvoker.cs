@@ -335,13 +335,13 @@ public sealed partial class DaprAgentInvoker(DaprWorkflowClient workflowClient, 
                 {
                     ResponseId = turnStatus.ResponseId,
                     FinishReason = turnStatus.FinishReason is { } reason ? new ChatFinishReason(reason) : null,
-                    Usage = turnStatus.InputTokenCount is null && turnStatus.OutputTokenCount is null
+                    Usage = turnStatus.InputTokenCount is null && turnStatus.OutputTokenCount is null && turnStatus.TotalTokenCount is null
                         ? null
                         : new UsageDetails
                         {
                             InputTokenCount = turnStatus.InputTokenCount,
                             OutputTokenCount = turnStatus.OutputTokenCount,
-                            TotalTokenCount = (turnStatus.InputTokenCount ?? 0) + (turnStatus.OutputTokenCount ?? 0)
+                            TotalTokenCount = turnStatus.TotalTokenCount
                         }
                 };
                 return (response, turnStatus.ModelId);

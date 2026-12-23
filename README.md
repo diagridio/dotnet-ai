@@ -353,11 +353,15 @@ builder.Services.AddOpenTelemetry()
 |---|---|
 | `invoke_agent` | This library, around each `RunAgentAsync` call |
 | `execute_tool` | This library, in the tool activity, as a child of `invoke_agent` |
-| `chat` | Your instrumented `IChatClient`, or automatically when the agent is wrapped with `UseOpenTelemetry()` |
+| `chat` | Your instrumented `IChatClient`, or automatically when the agent is wrapped with `UseOpenTelemetry()` and the wrapper's chat client auto-wiring is on |
 
 Message content and tool arguments and results are left out unless you enable sensitive data on the
 `OpenTelemetryAgent` or set `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`. If you wrap
 an agent with a custom source name, collect that source instead.
+
+As in the Agent Framework, the agent-level setting does not reach the automatically instrumented
+`chat` spans. Use the environment variable, or instrument your `IChatClient` yourself, to capture
+content there.
 
 Limits:
 

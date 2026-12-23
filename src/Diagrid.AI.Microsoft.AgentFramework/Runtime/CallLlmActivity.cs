@@ -237,6 +237,7 @@ internal sealed partial class CallLlmActivity(
             FinishReason = response.FinishReason?.Value,
             InputTokenCount = response.Usage?.InputTokenCount,
             OutputTokenCount = response.Usage?.OutputTokenCount,
+            TotalTokenCount = response.Usage?.TotalTokenCount,
             FunctionCalls = isFinal
                 ? null
                 : functionCalls.Select(fc => new WorkflowFunctionCall

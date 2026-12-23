@@ -49,6 +49,14 @@ internal static class AgentTelemetry
     private static extern ref string SourceNameField(OpenTelemetryAgent agent);
 
     /// <summary>
+    /// Whether an <see cref="OpenTelemetryAgent"/> instruments its inner agent's chat client.
+    /// </summary>
+    internal static bool AutoWiresChatClient(OpenTelemetryAgent agent) => AutoWireField(agent);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_autoWireChatClient")]
+    private static extern ref bool AutoWireField(OpenTelemetryAgent agent);
+
+    /// <summary>
     /// Returns the registered agent, or <c>null</c> when it cannot be created here. Telemetry must not
     /// fail a run, and a caller does not have to host the agent it invokes.
     /// </summary>
@@ -158,9 +166,8 @@ internal static class AgentTelemetry
     {
         var instrumentation = agent?.GetService<OpenTelemetryAgent>();
         var chatTelemetry = chatClient?.GetService<OpenTelemetryChatClient>();
-        var source = instrumentation is not null
-            ? GetSource(GetSourceName(instrumentation))
-            : GetSource(chatClient?.GetService<ActivitySource>()?.Name ?? DefaultSourceName);
+        // The same source as invoke_agent, so collecting it captures both.
+        var source = GetSource(instrumentation is null ? DefaultSourceName : GetSourceName(instrumentation));
 
         ActivityContext parent = default;
         if (input.TraceParent is not null)

@@ -67,4 +67,9 @@ internal sealed record SessionTurnStatus
 	/// Output tokens summed over the turn's LLM calls.
 	/// </summary>
 	public long? OutputTokenCount { get; init; }
+
+	/// <summary>
+	/// Provider-reported total tokens summed over the turn's LLM calls.
+	/// </summary>
+	public long? TotalTokenCount { get; init; }
 }

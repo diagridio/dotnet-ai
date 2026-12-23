@@ -54,4 +54,9 @@ internal sealed record CallLlmOutput
     /// Output tokens used by this call.
     /// </summary>
     public long? OutputTokenCount { get; init; }
+
+    /// <summary>
+    /// Total tokens the provider reported for this call.
+    /// </summary>
+    public long? TotalTokenCount { get; init; }
 }

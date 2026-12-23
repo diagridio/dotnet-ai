@@ -63,6 +63,7 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
         // Totals for the run, reported on the response the way FunctionInvokingChatClient does.
         long? inputTokens = null;
         long? outputTokens = null;
+        long? totalTokens = null;
         CallLlmOutput? lastLlmOutput = null;
 
         AgentResponse BuildResponse(string text) =>
@@ -70,13 +71,13 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
             {
                 ResponseId = lastLlmOutput?.ResponseId,
                 FinishReason = lastLlmOutput?.FinishReason is { } reason ? new ChatFinishReason(reason) : null,
-                Usage = inputTokens is null && outputTokens is null
+                Usage = inputTokens is null && outputTokens is null && totalTokens is null
                     ? null
                     : new UsageDetails
                     {
                         InputTokenCount = inputTokens,
                         OutputTokenCount = outputTokens,
-                        TotalTokenCount = (inputTokens ?? 0) + (outputTokens ?? 0)
+                        TotalTokenCount = totalTokens
                     }
             };
 
@@ -130,6 +131,11 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
                     outputTokens = (outputTokens ?? 0) + usedOutput;
                 }
 
+                if (llmOutput.TotalTokenCount is { } usedTotal)
+                {
+                    totalTokens = (totalTokens ?? 0) + usedTotal;
+                }
+
                 // If this is a final response (no tool calls), we're done.
                 if (llmOutput.IsFinal)
                 {
@@ -169,6 +175,7 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
                         fc.ArgumentsJson,
                         input.TelemetryBaggage)
                     {
+                        ChatClientKey = input.ChatClientKey,
                         TraceParent = input.TraceParent,
                         TraceState = input.TraceState
                     };

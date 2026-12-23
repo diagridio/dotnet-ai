@@ -105,7 +105,7 @@ internal sealed partial class ExecuteToolActivity(
         // Agents the tool invokes are nested inside this one.
         using var invocationScope = AgentTelemetry.EnterInvocation();
         using var toolSpan = AgentTelemetry.StartExecuteTool(
-            AgentTelemetry.TryGetAgent(agentRegistry, input.AgentName, chatClientKey: null, serviceProvider),
+            AgentTelemetry.TryGetAgent(agentRegistry, input.AgentName, input.ChatClientKey, serviceProvider),
             chatClientRegistry?.Get(input.AgentName)?.ChatClient,
             fn,
             input);
@@ -134,7 +134,12 @@ internal sealed partial class ExecuteToolActivity(
                 ResultJson = resultJson
             };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException ex)
+        {
+            toolSpan.SetError(ex);
+            throw;
+        }
+        catch (Exception ex)
         {
             toolSpan.SetError(ex);
             LogToolError(input.AgentName, input.FunctionName, ex.Message);

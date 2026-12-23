@@ -2,6 +2,8 @@
 //
 // Licensed under the Business Source License 1.1 (BSL 1.1).
 
+using Moq;
+using Microsoft.Agents.AI;
 using System.Diagnostics;
 using System.Text.Json;
 using Diagrid.AI.Microsoft.AgentFramework.Abstractions;
@@ -144,6 +146,81 @@ public sealed class ExecuteToolActivityTests
             activity.RunAsync(
                 MakeContext(),
                 new ExecuteToolInput(AgentName, "canceled", "call-1", "{}")));
+    }
+
+    [Fact]
+    public async Task RunAsync_ToolCanceled_RecordsTheErrorOnTheSpan()
+    {
+        const string source = "canceled-tool-source";
+        var spans = new List<Activity>();
+        using var listener = Collect(source, spans);
+        var registry = new ToolRegistry();
+        Func<string> cancelTool = () => throw new OperationCanceledException("canceled");
+        registry.Register(AgentName, AIFunctionFactory.Create(cancelTool, name: "canceled"));
+        var serviceProvider = new EmptyServiceProvider();
+        var agents = new AgentRegistry(serviceProvider, []);
+        agents.AddFactory(_ => TracedAgent(source, sensitive: false), null, AgentName, serviceProvider);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            BuildTracedActivity(registry, agents, serviceProvider).RunAsync(
+                MakeContext(),
+                new ExecuteToolInput(AgentName, "canceled", "call-1", "{}")));
+
+        var span = Assert.Single(spans);
+        Assert.Equal(ActivityStatusCode.Error, span.Status);
+        Assert.Equal(typeof(OperationCanceledException).FullName, span.GetTagItem("error.type"));
+    }
+
+    [Theory]
+    [InlineData("private", false)]
+    [InlineData("shared", true)]
+    public async Task RunAsync_SameNameUnderTwoKeys_UsesTheInvokedAgentsTelemetry(string key, bool capturesContent)
+    {
+        const string source = "keyed-tool-source";
+        var spans = new List<Activity>();
+        using var listener = Collect(source, spans);
+        var registry = new ToolRegistry();
+        registry.Register(AgentName, AIFunctionFactory.Create(() => "x", name: "lookup"));
+        var serviceProvider = new EmptyServiceProvider();
+        var agents = new AgentRegistry(serviceProvider, []);
+        agents.AddFactory(_ => TracedAgent(source, sensitive: false), "private", AgentName, serviceProvider);
+        agents.AddFactory(_ => TracedAgent(source, sensitive: true), "shared", AgentName, serviceProvider);
+
+        await BuildTracedActivity(registry, agents, serviceProvider).RunAsync(
+            MakeContext(),
+            new ExecuteToolInput(AgentName, "lookup", "call-1", "{}") { ChatClientKey = key });
+
+        var span = Assert.Single(spans);
+        Assert.Equal(capturesContent, span.GetTagItem("gen_ai.tool.call.arguments") is not null);
+    }
+
+    private static AIAgent TracedAgent(string source, bool sensitive) =>
+        new ChatClientAgent(new Mock<IChatClient>().Object, name: AgentName)
+            .AsBuilder().UseOpenTelemetry(source, agent => agent.EnableSensitiveData = sensitive).Build();
+
+    private static ExecuteToolActivity BuildTracedActivity(
+        ToolRegistry tools,
+        AgentRegistry agents,
+        IServiceProvider serviceProvider) =>
+        new(
+            tools,
+            agents,
+            new DaprAgentContextAccessor(),
+            new StubToolApprovalHandler(ToolApprovalDecision.Approve()),
+            workflowClient: null!,
+            serviceProvider,
+            NullLogger<ExecuteToolActivity>.Instance);
+
+    private static ActivityListener Collect(string sourceName, List<Activity> spans)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == sourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Add
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
     }
 
     [Fact]

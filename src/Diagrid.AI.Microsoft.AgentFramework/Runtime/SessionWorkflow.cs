@@ -78,6 +78,7 @@ public sealed class SessionWorkflow : Workflow<SessionWorkflowInput, string>
 					FinishReason = result.Response.FinishReason?.Value,
 					InputTokenCount = result.Response.Usage?.InputTokenCount,
 					OutputTokenCount = result.Response.Usage?.OutputTokenCount,
+					TotalTokenCount = result.Response.Usage?.TotalTokenCount,
 					Success = true,
 					TurnCount = turnCount
 				});

@@ -24,6 +24,11 @@ internal sealed record ExecuteToolInput(
     Dictionary<string, string?>? TelemetryBaggage = null)
 {
     /// <summary>
+    /// The chat client key of the invoked agent.
+    /// </summary>
+    public string? ChatClientKey { get; init; }
+
+    /// <summary>
     /// The <c>traceparent</c> of the run's <c>invoke_agent</c> span.
     /// </summary>
     public string? TraceParent { get; init; }

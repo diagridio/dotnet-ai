@@ -72,6 +72,31 @@ public sealed class AgentTelemetryTests
         Assert.Same(activity, Activity.Current);
     }
 
+    [Theory]
+    [InlineData(true, "custom")]
+    [InlineData(false, null)]
+    public void GetChatTelemetrySourceName_HonorsTheWrappersAutoWiring(bool autoWire, string? expected)
+    {
+        var inner = new ChatClientAgent(new Mock<IChatClient>().Object, name: "a");
+#pragma warning disable MAAI001
+        using var wrapper = new OpenTelemetryAgent(inner, "custom", autoWire);
+#pragma warning restore MAAI001
+
+        Assert.Equal(expected, DaprAgentsBuilder.GetChatTelemetrySourceName(wrapper, inner));
+    }
+
+    [Fact]
+    public void StartExecuteTool_WithoutAnAgentWrapper_UsesTheInvocationSource()
+    {
+        using var listener = Listen(AgentTelemetry.DefaultSourceName);
+        using var chatClient = new Mock<IChatClient>().Object.AsBuilder().UseOpenTelemetry(sourceName: "chat-only").Build();
+        var function = AIFunctionFactory.Create(() => "x", "lookup");
+
+        using var span = AgentTelemetry.StartExecuteTool(null, chatClient, function, new ExecuteToolInput("a", "lookup", "1", "{}"));
+
+        Assert.Equal(AgentTelemetry.DefaultSourceName, Activity.Current?.Source.Name);
+    }
+
     private static ActivityListener Listen(string sourceName)
     {
         var listener = new ActivityListener
