@@ -4,6 +4,7 @@
 
 using Moq;
 using Microsoft.Agents.AI;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using Diagrid.AI.Microsoft.AgentFramework.Abstractions;
@@ -152,7 +153,7 @@ public sealed class ExecuteToolActivityTests
     public async Task RunAsync_ToolCanceled_RecordsTheErrorOnTheSpan()
     {
         const string source = "canceled-tool-source";
-        var spans = new List<Activity>();
+        var spans = new ConcurrentQueue<Activity>();
         using var listener = Collect(source, spans);
         var registry = new ToolRegistry();
         Func<string> cancelTool = () => throw new OperationCanceledException("canceled");
@@ -177,7 +178,7 @@ public sealed class ExecuteToolActivityTests
     public async Task RunAsync_SameNameUnderTwoKeys_UsesTheInvokedAgentsTelemetry(string key, bool capturesContent)
     {
         const string source = "keyed-tool-source";
-        var spans = new List<Activity>();
+        var spans = new ConcurrentQueue<Activity>();
         using var listener = Collect(source, spans);
         var registry = new ToolRegistry();
         registry.Register(AgentName, AIFunctionFactory.Create(() => "x", name: "lookup"));
@@ -199,7 +200,7 @@ public sealed class ExecuteToolActivityTests
     [InlineData("shared", true)]
     public async Task RunAsync_UnwrappedAgentsUnderTwoKeys_UseTheirOwnChatClientSetting(string key, bool capturesContent)
     {
-        var spans = new List<Activity>();
+        var spans = new ConcurrentQueue<Activity>();
         using var listener = Collect(AgentTelemetry.DefaultSourceName, spans);
         var registry = new ToolRegistry();
         var toolName = $"lookup_{key}";
@@ -242,13 +243,13 @@ public sealed class ExecuteToolActivityTests
             serviceProvider,
             NullLogger<ExecuteToolActivity>.Instance);
 
-    private static ActivityListener Collect(string sourceName, List<Activity> spans)
+    private static ActivityListener Collect(string sourceName, ConcurrentQueue<Activity> spans)
     {
         var listener = new ActivityListener
         {
             ShouldListenTo = source => source.Name == sourceName,
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Add
+            ActivityStopped = spans.Enqueue
         };
         ActivitySource.AddActivityListener(listener);
         return listener;

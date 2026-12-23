@@ -17,6 +17,7 @@ using System.Text.Json;
 using Diagrid.AI.Microsoft.AgentFramework.Hosting;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Diagrid.AI.Microsoft.AgentFramework.Runtime;
 
@@ -57,8 +58,10 @@ internal static class AgentTelemetry
     private static extern ref bool AutoWireField(OpenTelemetryAgent agent);
 
     /// <summary>
-    /// Returns the registered agent, or <c>null</c> when it cannot be created here. Telemetry must not
-    /// fail a run, and a caller does not have to host the agent it invokes.
+    /// Returns the registered agent, or <c>null</c>. It is only created here when the run would create it
+    /// anyway: creating a second agent of the same name would replace the chat client and tools registered
+    /// under that name. Telemetry must not fail a run, and a caller does not have to host the agent it
+    /// invokes.
     /// </summary>
     internal static AIAgent? TryGetAgent(
         AgentRegistry registry,
@@ -68,7 +71,14 @@ internal static class AgentTelemetry
     {
         try
         {
-            return registry.Get(agentName, chatClientKey, serviceProvider);
+            if (registry.TryGetCreated(agentName, chatClientKey) is { } created)
+            {
+                return created;
+            }
+
+            return serviceProvider.GetService<ChatClientRegistry>()?.Contains(agentName) is true
+                ? null
+                : registry.Get(agentName, chatClientKey, serviceProvider);
         }
         catch (Exception)
         {

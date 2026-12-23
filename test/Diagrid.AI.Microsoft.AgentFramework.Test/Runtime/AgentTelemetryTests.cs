@@ -7,6 +7,7 @@ using Diagrid.AI.Microsoft.AgentFramework.Hosting;
 using Diagrid.AI.Microsoft.AgentFramework.Runtime;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 
 namespace Diagrid.AI.Microsoft.AgentFramework.Test.Runtime;
@@ -96,6 +97,43 @@ public sealed class AgentTelemetryTests
         using var span = AgentTelemetry.StartExecuteTool(agent, function, new ExecuteToolInput("a", "lookup", "1", "{}"));
 
         Assert.Equal(AgentTelemetry.DefaultSourceName, Activity.Current?.Source.Name);
+    }
+
+    [Fact]
+    public void TryGetAgent_NameAlreadyConfigured_DoesNotCreateAnotherAgent()
+    {
+        var chatClients = new ChatClientRegistry();
+        var services = new ServiceCollection().AddSingleton(chatClients).BuildServiceProvider();
+        var registry = new AgentRegistry(services, []);
+        var created = 0;
+        registry.AddFactory(_ => NewAgent(), "first", "a", services);
+        registry.AddFactory(_ => NewAgent(), "second", "a", services);
+        var first = registry.Get("a", "first", services);
+        chatClients.Register("a", new Mock<IChatClient>().Object, instructions: null, tools: null);
+
+        Assert.Same(first, AgentTelemetry.TryGetAgent(registry, "a", "first", services));
+        Assert.Null(AgentTelemetry.TryGetAgent(registry, "a", "second", services));
+        Assert.Equal(1, created);
+
+        AIAgent NewAgent()
+        {
+            created++;
+            return new ChatClientAgent(new Mock<IChatClient>().Object, name: "a");
+        }
+    }
+
+    [Fact]
+    public void TryGetAgent_FactoryThrows_LaterLookupStillReportsWhy()
+    {
+        var services = new ServiceCollection().BuildServiceProvider();
+        var registry = new AgentRegistry(services, []);
+        var failure = new InvalidOperationException("factory broke");
+        registry.AddFactory(_ => throw failure, chatClientKey: null, agentName: null, services);
+
+        Assert.Null(AgentTelemetry.TryGetAgent(registry, "a", null, services));
+
+        var error = Assert.Throws<InvalidOperationException>(() => registry.Get("a", services));
+        Assert.Same(failure, error.InnerException);
     }
 
     private static ActivityListener Listen(string sourceName)

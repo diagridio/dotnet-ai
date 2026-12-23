@@ -78,6 +78,7 @@ internal sealed partial class CallLlmActivity(
             var messages = BuildChatMessages(config.Instructions, input.AdditionalInstructions, input.AdditionalMessages, input.Messages);
             var additionalTools = ResolveAdditionalTools(input.AgentName, input.AdditionalToolNames);
             var options = BuildChatOptions(config.Tools, additionalTools, input.Options);
+            LeaveToolsToTheWorkflow(config.ChatClient, options);
 
             var response = await config.ChatClient.GetResponseAsync(messages, options, timeoutCts.Token)
                 .ConfigureAwait(false);
@@ -195,6 +196,19 @@ internal sealed partial class CallLlmActivity(
             Tools = combinedTools
         };
 #pragma warning restore MEAI001
+    }
+
+    /// <summary>
+    /// Registration only strips an outermost <see cref="FunctionInvokingChatClient"/>. One beneath another
+    /// wrapper (telemetry, logging) would run tools inside this activity, skipping the tool activity and its
+    /// approval gate, so it is handed declarations it cannot invoke.
+    /// </summary>
+    private static void LeaveToolsToTheWorkflow(IChatClient chatClient, ChatOptions? options)
+    {
+        if (options?.Tools is { } tools && chatClient.GetService<FunctionInvokingChatClient>() is not null)
+        {
+            options.Tools = tools.Select(tool => tool is AIFunction fn ? fn.AsDeclarationOnly() : tool).ToList();
+        }
     }
 
     private static List<AITool>? CombineTools(IList<AITool>? tools, IReadOnlyList<AITool>? additionalTools)
