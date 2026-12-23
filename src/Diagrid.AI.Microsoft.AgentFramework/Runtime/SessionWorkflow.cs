@@ -56,7 +56,9 @@ public sealed class SessionWorkflow : Workflow<SessionWorkflowInput, string>
 				{
 					ChatClientKey = turnRequest.ChatClientKey,
 					PriorMessages = conversationLog.Count > 0 ? conversationLog : null,
-					TelemetryBaggage = turnRequest.TelemetryBaggage
+					TelemetryBaggage = turnRequest.TelemetryBaggage,
+					TraceParent = turnRequest.TraceParent,
+					TraceState = turnRequest.TraceState
 				};
 
 				// Dispatch as a child workflow - gets full durability
@@ -71,6 +73,12 @@ public sealed class SessionWorkflow : Workflow<SessionWorkflowInput, string>
 				{
 					TurnId = turnRequest.TurnId,
 					ResponseText = result.Response.Text,
+					ResponseId = result.Response.ResponseId,
+					ModelId = result.ModelId,
+					FinishReason = result.Response.FinishReason?.Value,
+					InputTokenCount = result.Response.Usage?.InputTokenCount,
+					OutputTokenCount = result.Response.Usage?.OutputTokenCount,
+					TotalTokenCount = result.Response.Usage?.TotalTokenCount,
 					Success = true,
 					TurnCount = turnCount
 				});

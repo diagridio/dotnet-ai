@@ -13,6 +13,7 @@
 using System.Runtime.CompilerServices;
 using Dapr.Workflow;
 using Diagrid.AI.Microsoft.AgentFramework.Abstractions;
+using Diagrid.AI.Microsoft.AgentFramework.Runtime;
 using Diagrid.AI.Microsoft.AgentFramework.Catalyst;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
@@ -86,10 +87,16 @@ internal sealed class DaprAgentsBuilder(
 
             // If the agent was built from an IChatClient (ChatClientAgent), extract
             // the raw chat client and register it so CallLlmActivity can use it directly.
-            if (agent is ChatClientAgent cca)
+            var inner = UnwrapOpenTelemetry(agent, out var telemetry);
+            if (inner is ChatClientAgent cca)
             {
                 var rawChatClient = UnwrapFunctionInvoking(cca.ChatClient);
-                DaprAgentsBuilderExtensions.RegisterAgentComponents(sp, agent, rawChatClient);
+
+                // OpenTelemetryAgent instruments the chat client per run from inside RunAsync, which
+                // the workflow path never calls. Do the same once, here.
+                var chatSourceName = GetChatTelemetrySourceName(telemetry, cca);
+
+                DaprAgentsBuilderExtensions.RegisterAgentComponents(sp, cca, rawChatClient, chatSourceName);
             }
 
             return agent;
@@ -122,6 +129,37 @@ internal sealed class DaprAgentsBuilder(
 
         return client;
     }
+
+    /// <summary>
+    /// The source to instrument the chat client with, or <c>null</c> when the telemetry wrapper would not
+    /// have instrumented it itself.
+    /// </summary>
+    internal static string? GetChatTelemetrySourceName(OpenTelemetryAgent? telemetry, ChatClientAgent agent) =>
+        telemetry is not null &&
+        AgentTelemetry.AutoWiresChatClient(telemetry) &&
+        agent.GetService<ChatClientAgentOptions>()?.UseProvidedChatClientAsIs is not true
+            ? AgentTelemetry.GetSourceName(telemetry)
+            : null;
+
+    /// <summary>
+    /// Removes any <see cref="OpenTelemetryAgent"/> layers around an agent. Only telemetry wrappers are
+    /// removed: other delegating agents change behavior, and silently running without them would be
+    /// worse than failing registration.
+    /// </summary>
+    internal static AIAgent UnwrapOpenTelemetry(AIAgent agent, out OpenTelemetryAgent? telemetry)
+    {
+        telemetry = null;
+        while (agent is OpenTelemetryAgent otel)
+        {
+            telemetry ??= otel;
+            agent = GetInnerAgent(otel);
+        }
+
+        return agent;
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_InnerAgent")]
+    private static extern AIAgent GetInnerAgent(DelegatingAIAgent agent);
 
     /// <summary>
     /// Extracts the <see cref="ChatOptions"/> from a <see cref="ChatClientAgent"/> using

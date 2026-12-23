@@ -60,6 +60,27 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
         // grows `messages` with assistant/tool turns.
         var turnRequestMessages = messages.Skip(turnStartIndex).ToList();
 
+        // Totals for the run, reported on the response the way FunctionInvokingChatClient does.
+        long? inputTokens = null;
+        long? outputTokens = null;
+        long? totalTokens = null;
+        CallLlmOutput? lastLlmOutput = null;
+
+        AgentResponse BuildResponse(string text) =>
+            new(new ChatMessage(ChatRole.Assistant, text))
+            {
+                ResponseId = lastLlmOutput?.ResponseId,
+                FinishReason = lastLlmOutput?.FinishReason is { } reason ? new ChatFinishReason(reason) : null,
+                Usage = inputTokens is null && outputTokens is null && totalTokens is null
+                    ? null
+                    : new UsageDetails
+                    {
+                        InputTokenCount = inputTokens,
+                        OutputTokenCount = outputTokens,
+                        TotalTokenCount = totalTokens
+                    }
+            };
+
         // Resolve AIContextProviders (e.g. an MAF AgentSkillsProvider) once per run — analogous to
         // what ChatClientAgent.RunAsync does internally before delegating to FunctionInvokingChatClient.
         // A no-op (near-instant) activity call when the agent has no context providers configured.
@@ -87,7 +108,8 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
                 {
                     AdditionalInstructions = agentContext.Instructions,
                     AdditionalMessages = agentContext.Messages,
-                    AdditionalToolNames = agentContext.ToolNames
+                    AdditionalToolNames = agentContext.ToolNames,
+                    TraceParent = input.TraceParent
                 };
                 var llmOutput = await context.CallActivityAsync<CallLlmOutput>(
                     nameof(CallLlmActivity), llmInput);
@@ -96,6 +118,22 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
                 {
                     throw new InvalidOperationException(
                         $"LLM call failed for agent '{input.AgentName}': {llmOutput.Error}");
+                }
+
+                lastLlmOutput = llmOutput;
+                if (llmOutput.InputTokenCount is { } usedInput)
+                {
+                    inputTokens = (inputTokens ?? 0) + usedInput;
+                }
+
+                if (llmOutput.OutputTokenCount is { } usedOutput)
+                {
+                    outputTokens = (outputTokens ?? 0) + usedOutput;
+                }
+
+                if (llmOutput.TotalTokenCount is { } usedTotal)
+                {
+                    totalTokens = (totalTokens ?? 0) + usedTotal;
                 }
 
                 // If this is a final response (no tool calls), we're done.
@@ -112,7 +150,8 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
 
                     return new AgentRunResult
                     {
-                        Response = new AgentResponse(new ChatMessage(ChatRole.Assistant, llmOutput.Text ?? string.Empty)),
+                        Response = BuildResponse(llmOutput.Text ?? string.Empty),
+                        ModelId = llmOutput.ModelId,
                         TurnMessages = messages.Skip(turnStartIndex).ToList()
                     };
                 }
@@ -134,7 +173,12 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
                         fc.Name,
                         fc.CallId,
                         fc.ArgumentsJson,
-                        input.TelemetryBaggage);
+                        input.TelemetryBaggage)
+                    {
+                        ChatClientKey = input.ChatClientKey,
+                        TraceParent = input.TraceParent,
+                        TraceState = input.TraceState
+                    };
                     var toolOutput = await context.CallActivityAsync<ExecuteToolOutput>(
                         nameof(ExecuteToolActivity), toolInput);
                     toolResults.Add(toolOutput);
@@ -153,14 +197,15 @@ public sealed class AgentRunWorkflow : Workflow<DaprAgentInvocation, AgentRunRes
                 });
             }
 
-            var maxIterationResponse = new AgentResponse(new ChatMessage(ChatRole.Assistant,
-                $"Agent '{input.AgentName}' exceeded the maximum of {MaxIterations} iterations without producing a final response."));
+            var maxIterationResponse = BuildResponse(
+                $"Agent '{input.AgentName}' exceeded the maximum of {MaxIterations} iterations without producing a final response.");
 
             await NotifyAgentContextCompleteAsync(context, input, agentContext, messages, turnStartIndex, turnRequestMessages, errorMessage: null);
 
             return new AgentRunResult
             {
                 Response = maxIterationResponse,
+                ModelId = lastLlmOutput?.ModelId,
                 TurnMessages = messages.Skip(turnStartIndex).ToList()
             };
         }

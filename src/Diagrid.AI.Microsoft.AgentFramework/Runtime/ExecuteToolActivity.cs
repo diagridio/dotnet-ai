@@ -100,6 +100,13 @@ internal sealed partial class ExecuteToolActivity(
         // Safe for concurrent activities: DaprAgentContextAccessor uses AsyncLocal,
         // so each activity's async flow sees its own value (see DaprAgentContextAccessor remarks).
         contextAccessor.Current = new DaprAgentContext(workflowClient, context.InstanceId);
+
+        // Agents the tool invokes are nested inside this one.
+        using var invocationScope = AgentTelemetry.EnterInvocation();
+        using var toolSpan = AgentTelemetry.StartExecuteTool(
+            AgentTelemetry.TryGetAgent(agentRegistry, input.AgentName, input.ChatClientKey, serviceProvider),
+            fn,
+            input);
         try
         {
             var rawArgs = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(input.ArgumentsJson);
@@ -115,6 +122,7 @@ internal sealed partial class ExecuteToolActivity(
             var result = await fn.InvokeAsync(functionArgs, CancellationToken.None).ConfigureAwait(false);
             var resultJson = JsonSerializer.Serialize(result);
 
+            toolSpan.SetResult(resultJson);
             LogToolResultDebug(input.AgentName, input.FunctionName, resultJson);
 
             return new ExecuteToolOutput
@@ -124,8 +132,14 @@ internal sealed partial class ExecuteToolActivity(
                 ResultJson = resultJson
             };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
+            toolSpan.SetError(ex);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            toolSpan.SetError(ex);
             LogToolError(input.AgentName, input.FunctionName, ex.Message);
 
             // Like a denial, a failing tool is reported back as a tool result so the LLM can

@@ -42,4 +42,34 @@ internal sealed record SessionTurnStatus
 	/// The total number of turns completed in this session.
 	/// </summary>
 	public int TurnCount { get; init; }
+
+	/// <summary>
+	/// The id of the last LLM response in the turn.
+	/// </summary>
+	public string? ResponseId { get; init; }
+
+	/// <summary>
+	/// The model that produced the last LLM response in the turn.
+	/// </summary>
+	public string? ModelId { get; init; }
+
+	/// <summary>
+	/// The finish reason of the last LLM response in the turn.
+	/// </summary>
+	public string? FinishReason { get; init; }
+
+	/// <summary>
+	/// Input tokens summed over the turn's LLM calls.
+	/// </summary>
+	public long? InputTokenCount { get; init; }
+
+	/// <summary>
+	/// Output tokens summed over the turn's LLM calls.
+	/// </summary>
+	public long? OutputTokenCount { get; init; }
+
+	/// <summary>
+	/// Provider-reported total tokens summed over the turn's LLM calls.
+	/// </summary>
+	public long? TotalTokenCount { get; init; }
 }

@@ -31,6 +31,10 @@ public sealed class AgentRegistry
     private readonly ConcurrentDictionary<Lazy<AIAgent>, byte> _inProgressMaterializations = new();
 
     private readonly object _gate = new();
+
+    // A pending registration is dropped when its factory throws. Kept so the later "not registered"
+    // error still says why.
+    private Exception? _factoryFailure;
     private IServiceProvider? _provider;
 
     /// <summary>
@@ -138,6 +142,24 @@ public sealed class AgentRegistry
     }
 
     /// <summary>
+    /// Returns the agent <see cref="Get(string, string?, IServiceProvider)"/> would return, only if it
+    /// already exists. Never runs a factory.
+    /// </summary>
+    internal AIAgent? TryGetCreated(string name, string? chatClientKey)
+    {
+        if (_mapByKey.TryGetValue(new AgentKey(name, chatClientKey), out var lazy))
+        {
+            return lazy.IsValueCreated ? lazy.Value : null;
+        }
+
+        return string.IsNullOrWhiteSpace(chatClientKey) &&
+               TryGetSingleMatchByName(name, out lazy, out _) &&
+               lazy.IsValueCreated
+            ? lazy.Value
+            : null;
+    }
+
+    /// <summary>
     /// Gets or creates the <see cref="AIAgent"/> registered under the specified agent name.
     /// </summary>
     /// <param name="name">The name of the agent.</param>
@@ -181,7 +203,8 @@ public sealed class AgentRegistry
                 ? string.Empty
                 : $" with chat client key '{chatClientKey}'";
             throw new InvalidOperationException($"Agent '{name}'{suffix} is not registered. " +
-                                                "Ensure you called builder.Services.AddDaprAgents(...).");
+                                                "Ensure you called builder.Services.AddDaprAgents(...).",
+                                                _factoryFailure);
         }
     }
 
@@ -220,7 +243,7 @@ public sealed class AgentRegistry
             _inProgressMaterializations.TryAdd(lazyToMaterialize, 0);
             try
             {
-                var agent = lazyToMaterialize.Value;
+                var agent = Materialize(lazyToMaterialize);
                 var discoveredKey = new AgentKey(agent.Name!, pending.Value.ChatClientKey);
                 _mapByKey.GetOrAdd(discoveredKey, _ => lazyToMaterialize);
 
@@ -324,7 +347,7 @@ public sealed class AgentRegistry
             _inProgressMaterializations.TryAdd(lazyToMaterialize, 0);
             try
             {
-                var agent = lazyToMaterialize.Value;
+                var agent = Materialize(lazyToMaterialize);
                 var discoveredKey = new AgentKey(agent.Name!, pending.ChatClientKey);
                 _mapByKey.GetOrAdd(discoveredKey, _ => lazyToMaterialize);
 
@@ -365,6 +388,19 @@ public sealed class AgentRegistry
         }
 
         return match?.Value;
+    }
+
+    private AIAgent Materialize(Lazy<AIAgent> lazy)
+    {
+        try
+        {
+            return lazy.Value;
+        }
+        catch (Exception ex)
+        {
+            _factoryFailure = ex;
+            throw;
+        }
     }
 
     private static void ThrowAmbiguousName(string name)

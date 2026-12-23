@@ -47,4 +47,10 @@ internal sealed record CallLlmInput(
     /// LLM call within the run.
     /// </summary>
     public List<string>? AdditionalToolNames { get; init; }
+
+    /// <summary>
+    /// The <c>traceparent</c> of the run's <c>invoke_agent</c> span, used to find that span when this
+    /// activity runs in the process that started it.
+    /// </summary>
+    public string? TraceParent { get; init; }
 }

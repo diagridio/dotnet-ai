@@ -31,4 +31,9 @@ public sealed record AgentRunResult
 	/// Includes the user message, any LLM messages, tool calls, and tool results.
 	/// </summary>
 	public List<WorkflowChatMessage> TurnMessages { get; init; } = [];
+
+	/// <summary>
+	/// The model that produced the last LLM response of the run, when the provider reports it.
+	/// </summary>
+	public string? ModelId { get; init; }
 }

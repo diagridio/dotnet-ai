@@ -25,6 +25,28 @@ namespace Diagrid.AI.Microsoft.AgentFramework.Hosting;
 /// </summary>
 public sealed partial class DaprAgentInvoker(DaprWorkflowClient workflowClient, ILoggerFactory loggerFactory, ILogger<DaprAgentInvoker> logger) : IDaprAgentInvoker
 {
+    private readonly AgentRegistry? _agentRegistry;
+    private readonly IServiceProvider? _serviceProvider;
+
+    /// <summary>
+    /// Creates an invoker that can describe registered agents on the <c>invoke_agent</c> spans it emits.
+    /// </summary>
+    /// <param name="workflowClient">The Dapr Workflow client.</param>
+    /// <param name="loggerFactory">The logger factory.</param>
+    /// <param name="logger">The logger.</param>
+    /// <param name="agentRegistry">The registry of agents in this process.</param>
+    /// <param name="serviceProvider">The service provider used to create agents.</param>
+    public DaprAgentInvoker(
+        DaprWorkflowClient workflowClient,
+        ILoggerFactory loggerFactory,
+        ILogger<DaprAgentInvoker> logger,
+        AgentRegistry agentRegistry,
+        IServiceProvider serviceProvider) : this(workflowClient, loggerFactory, logger)
+    {
+        _agentRegistry = agentRegistry;
+        _serviceProvider = serviceProvider;
+    }
+
     /// <inheritdoc />
     public IDaprAIAgent GetAgent(string agentName)
     {
@@ -151,27 +173,48 @@ public sealed partial class DaprAgentInvoker(DaprWorkflowClient workflowClient, 
 
         AgentResponse response;
         string instanceId;
+        string? modelId = null;
 
-        if (sessionInstanceId is not null)
+        using var invocationSpan = AgentTelemetry.StartInvokeAgent(
+            _agentRegistry is null || _serviceProvider is null
+                ? null
+                : AgentTelemetry.TryGetAgent(_agentRegistry, agent.Name, chatClientKey, _serviceProvider),
+            agent.Name,
+            sessionInstanceId,
+            message);
+        using var invocationScope = AgentTelemetry.EnterInvocation();
+
+        try
         {
-            // Session-aware path: raise event on the session workflow
-            response = await RunWithSessionAsync(
-                agent,
-                chatClientKey,
-                telemetryBaggage,
-                message,
-                sessionInstanceId,
-                options,
-                cancellationToken).ConfigureAwait(false);
-            instanceId = sessionInstanceId;
+            if (sessionInstanceId is not null)
+            {
+                // Session-aware path: raise event on the session workflow
+                (response, modelId) = await RunWithSessionAsync(
+                    agent,
+                    chatClientKey,
+                    telemetryBaggage,
+                    message,
+                    sessionInstanceId,
+                    options,
+                    invocationSpan,
+                    cancellationToken).ConfigureAwait(false);
+                instanceId = sessionInstanceId;
+            }
+            else
+            {
+                // Stateless path: schedule a standalone workflow (existing behavior)
+                (response, instanceId, modelId) =
+                    await RunStatelessAsync(agent, chatClientKey, telemetryBaggage, message, session, options, invocationSpan, cancellationToken)
+                        .ConfigureAwait(false);
+            }
         }
-        else
+        catch (Exception ex)
         {
-            // Stateless path: schedule a standalone workflow (existing behavior)
-            (response, instanceId) =
-                await RunStatelessAsync(agent, chatClientKey, telemetryBaggage, message, session, options, cancellationToken)
-                    .ConfigureAwait(false);
+            invocationSpan.SetError(ex);
+            throw;
         }
+
+        invocationSpan.SetResponse(response, modelId);
 
         var responseLength = response.Text.Length;
         LogAgentResponseInfo(agent.Name, instanceId, responseLength);
@@ -179,19 +222,22 @@ public sealed partial class DaprAgentInvoker(DaprWorkflowClient workflowClient, 
         return response;
     }
 
-    private async Task<(AgentResponse Response, string InstanceId)> RunStatelessAsync(
+    private async Task<(AgentResponse Response, string InstanceId, string? ModelId)> RunStatelessAsync(
         IDaprAIAgent agent,
         string? chatClientKey,
         Dictionary<string, string?>? telemetryBaggage,
         string? message,
         AgentSession? session,
         AgentRunOptions? options,
+        AgentTelemetry.InvocationSpan invocationSpan,
         CancellationToken cancellationToken)
     {
         var invocation = new DaprAgentInvocation(agent.Name, message, session, options)
         {
             ChatClientKey = chatClientKey,
-            TelemetryBaggage = telemetryBaggage
+            TelemetryBaggage = telemetryBaggage,
+            TraceParent = invocationSpan.TraceParent,
+            TraceState = invocationSpan.TraceState
         };
 
         var instanceId = await workflowClient.ScheduleNewWorkflowAsync(
@@ -214,16 +260,17 @@ public sealed partial class DaprAgentInvoker(DaprWorkflowClient workflowClient, 
         var result = state.ReadOutputAs<AgentRunResult>() ??
                      throw new InvalidOperationException(
                          $"Agent workflow '{instanceId}' completed without a response.");
-        return (result.Response, instanceId);
+        return (result.Response, instanceId, result.ModelId);
     }
 
-    private async Task<AgentResponse> RunWithSessionAsync(
+    private async Task<(AgentResponse Response, string? ModelId)> RunWithSessionAsync(
         IDaprAIAgent agent,
         string? chatClientKey,
         Dictionary<string, string?>? telemetryBaggage,
         string? message,
         string sessionInstanceId,
         AgentRunOptions? agentRunOptions,
+        AgentTelemetry.InvocationSpan invocationSpan,
         CancellationToken cancellationToken)
     {
         var turnId = Guid.NewGuid().ToString("N");
@@ -241,15 +288,18 @@ public sealed partial class DaprAgentInvoker(DaprWorkflowClient workflowClient, 
                 Message = message,
                 TurnId = turnId,
                 Options = agentRunOptions,
-                TelemetryBaggage = telemetryBaggage
+                TelemetryBaggage = telemetryBaggage,
+                TraceParent = invocationSpan.TraceParent,
+                TraceState = invocationSpan.TraceState
             },
             cancellation: cancellationToken).ConfigureAwait(false);
         
         // Poll the session workflow's custom status until our turn completes
-        return await PollForTurnCompletionAsync(sessionInstanceId, turnId, cancellationToken).ConfigureAwait(false);
+        return await PollForTurnCompletionAsync(sessionInstanceId, turnId, cancellationToken)
+            .ConfigureAwait(false);
     }
 
-    private async Task<AgentResponse> PollForTurnCompletionAsync(
+    private async Task<(AgentResponse Response, string? ModelId)> PollForTurnCompletionAsync(
         string sessionInstanceId,
         string turnId,
         CancellationToken cancellationToken)
@@ -281,7 +331,20 @@ public sealed partial class DaprAgentInvoker(DaprWorkflowClient workflowClient, 
                     throw new InvalidOperationException($"Session turn '{turnId}' failed: {turnStatus.Error}");
                 }
 
-                return new AgentResponse(new ChatMessage(ChatRole.Assistant, turnStatus.ResponseText ?? string.Empty));
+                var response = new AgentResponse(new ChatMessage(ChatRole.Assistant, turnStatus.ResponseText ?? string.Empty))
+                {
+                    ResponseId = turnStatus.ResponseId,
+                    FinishReason = turnStatus.FinishReason is { } reason ? new ChatFinishReason(reason) : null,
+                    Usage = turnStatus.InputTokenCount is null && turnStatus.OutputTokenCount is null && turnStatus.TotalTokenCount is null
+                        ? null
+                        : new UsageDetails
+                        {
+                            InputTokenCount = turnStatus.InputTokenCount,
+                            OutputTokenCount = turnStatus.OutputTokenCount,
+                            TotalTokenCount = turnStatus.TotalTokenCount
+                        }
+                };
+                return (response, turnStatus.ModelId);
             }
 
             await Task.Delay(pollIntervalMs, cancellationToken).ConfigureAwait(false);

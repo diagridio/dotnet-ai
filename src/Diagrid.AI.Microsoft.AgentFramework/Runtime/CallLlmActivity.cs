@@ -40,12 +40,6 @@ internal sealed partial class CallLlmActivity(
     /// <inheritdoc />
     public override async Task<CallLlmOutput> RunAsync(WorkflowActivityContext context, CallLlmInput input)
     {
-        AgentTelemetryBaggage.SetAgent(
-            input.AgentName,
-            input.ChatClientKey,
-            AgentTelemetryBaggage.LlmOperation,
-            input.TelemetryBaggage);
-
         var config = chatClientRegistry.Get(input.AgentName);
         if (config is null)
         {
@@ -58,6 +52,17 @@ internal sealed partial class CallLlmActivity(
                     "Ensure the agent is a ChatClientAgent created via AsAIAgent() or registered " +
                     "with explicit instructions and tools via the DaprAgentsBuilderExtensions overloads.");
         }
+
+        // The chat span takes its parent from Activity.Current. Point it at the run's invoke_agent span
+        // when that span is live in this process. Elsewhere (restart, another replica) it stays under
+        // the workflow activity. Must precede SetAgent so the baggage lands on the activity in use.
+        using var parentScope = AgentTelemetry.UseInvocationAsCurrent(config.ChatClient, input.TraceParent);
+
+        AgentTelemetryBaggage.SetAgent(
+            input.AgentName,
+            input.ChatClientKey,
+            AgentTelemetryBaggage.LlmOperation,
+            input.TelemetryBaggage);
 
         LogLlmCallInfo(input.AgentName, input.Messages.Count);
 
@@ -73,6 +78,7 @@ internal sealed partial class CallLlmActivity(
             var messages = BuildChatMessages(config.Instructions, input.AdditionalInstructions, input.AdditionalMessages, input.Messages);
             var additionalTools = ResolveAdditionalTools(input.AgentName, input.AdditionalToolNames);
             var options = BuildChatOptions(config.Tools, additionalTools, input.Options);
+            LeaveToolsToTheWorkflow(config.ChatClient, options);
 
             var response = await config.ChatClient.GetResponseAsync(messages, options, timeoutCts.Token)
                 .ConfigureAwait(false);
@@ -192,6 +198,19 @@ internal sealed partial class CallLlmActivity(
 #pragma warning restore MEAI001
     }
 
+    /// <summary>
+    /// Registration only strips an outermost <see cref="FunctionInvokingChatClient"/>. One beneath another
+    /// wrapper (telemetry, logging) would run tools inside this activity, skipping the tool activity and its
+    /// approval gate, so it is handed declarations it cannot invoke.
+    /// </summary>
+    private static void LeaveToolsToTheWorkflow(IChatClient chatClient, ChatOptions? options)
+    {
+        if (options?.Tools is { } tools && chatClient.GetService<FunctionInvokingChatClient>() is not null)
+        {
+            options.Tools = tools.Select(tool => tool is AIFunction fn ? fn.AsDeclarationOnly() : tool).ToList();
+        }
+    }
+
     private static List<AITool>? CombineTools(IList<AITool>? tools, IReadOnlyList<AITool>? additionalTools)
     {
         if (tools is not { Count: > 0 } && additionalTools is not { Count: > 0 })
@@ -227,6 +246,12 @@ internal sealed partial class CallLlmActivity(
         {
             IsFinal = isFinal,
             Text = text,
+            ResponseId = response.ResponseId,
+            ModelId = response.ModelId,
+            FinishReason = response.FinishReason?.Value,
+            InputTokenCount = response.Usage?.InputTokenCount,
+            OutputTokenCount = response.Usage?.OutputTokenCount,
+            TotalTokenCount = response.Usage?.TotalTokenCount,
             FunctionCalls = isFinal
                 ? null
                 : functionCalls.Select(fc => new WorkflowFunctionCall

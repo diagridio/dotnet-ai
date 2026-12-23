@@ -501,6 +501,27 @@ public sealed class CallLlmActivityTests
             NullLogger<CallLlmActivity>.Instance, timeouts);
     }
 
+    [Fact]
+    public async Task RunAsync_FunctionInvocationBuriedInThePipeline_LeavesToolsForTheToolActivity()
+    {
+        var invocations = 0;
+        Func<string> lookup = () => { invocations++; return "x"; };
+        var model = new CapturingChatClient();
+        model.SetNextResponse(toolCallId: "c1", toolName: "lookup");
+        using var client = model.AsBuilder().UseOpenTelemetry().UseFunctionInvocation().Build();
+        var sp = new EmptyServiceProvider();
+        var registry = new ChatClientRegistry();
+        registry.Register(AgentName, client, instructions: null, tools: [AIFunctionFactory.Create(lookup, "lookup")]);
+        var activity = new CallLlmActivity(
+            registry, new ToolRegistry(), new AgentRegistry(sp, []), sp, NullLogger<CallLlmActivity>.Instance);
+
+        var output = await activity.RunAsync(MakeContext(), MakeUserInput());
+
+        Assert.Equal(0, invocations);
+        Assert.False(output.IsFinal);
+        Assert.Equal("lookup", Assert.Single(output.FunctionCalls!).Name);
+    }
+
     private static CallLlmInput MakeUserInput() =>
         new(AgentName, null, [new WorkflowChatMessage { Role = "user", Content = "hello" }]);
 
